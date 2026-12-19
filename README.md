@@ -25,6 +25,13 @@ Site estático, sem build. No Netlify: *Add new site → Import from GitHub →*
 
 Novas questões, correções e mini-aulas entram em `conteudo.json`. O app aplica tudo ao abrir.
 
-## Ainda não disponível nesta versão
+## Login (Supabase)
 
-Login, sincronização entre aparelhos, envio de sinalizações e métricas de uso dependem de um banco de dados (Supabase, previsto). Por enquanto o progresso fica salvo no navegador de cada aparelho.
+Login com Google (e Apple, opcional) pelo Supabase. Com a conta, histórico, caderno de erros e flashcards sincronizam entre aparelhos, e as sinalizações de questões vão para a tabela `sinalizacoes`. Sem conta, o app funciona no modo local.
+
+1. Crie um projeto em supabase.com e rode `supabase/schema.sql` no SQL Editor.
+2. Em Authentication → Providers, ative Google (e Apple, se quiser).
+3. Em Authentication → URL Configuration, use `https://uroquiz.netlify.app` como Site URL e Redirect URL.
+4. Preencha `config.js` com a Project URL e a chave anon/publishable.
+
+Com `config.js` vazio, o app roda só no modo local.

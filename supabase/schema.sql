@@ -1,0 +1,50 @@
+-- UroQuiz: tabelas e regras de acesso. Rode uma vez no Supabase (SQL Editor → New query → Run).
+
+create table if not exists public.cadernos (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  stats      jsonb not null default '{}'::jsonb,
+  fav        jsonb not null default '{}'::jsonb,
+  cards      jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.sessoes (
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  sid        text not null,
+  data       jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, sid)
+);
+create index if not exists sessoes_user_updated on public.sessoes (user_id, updated_at desc);
+
+create table if not exists public.sinalizacoes (
+  id         bigint generated always as identity primary key,
+  qid        text not null,
+  nota       text check (char_length(nota) <= 1500),
+  user_id    uuid default auth.uid() references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  resolvida  boolean not null default false,
+  resposta   text
+);
+
+alter table public.cadernos     enable row level security;
+alter table public.sessoes      enable row level security;
+alter table public.sinalizacoes enable row level security;
+
+-- Cada pessoa só lê e grava o próprio progresso.
+drop policy if exists "cadernos do dono" on public.cadernos;
+create policy "cadernos do dono" on public.cadernos
+  for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+drop policy if exists "sessoes do dono" on public.sessoes;
+create policy "sessoes do dono" on public.sessoes
+  for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- Quem está logado pode enviar sinalizações e ver as próprias.
+drop policy if exists "enviar sinalizacao" on public.sinalizacoes;
+create policy "enviar sinalizacao" on public.sinalizacoes
+  for insert to authenticated with check (user_id = auth.uid() and resolvida = false and resposta is null);
+
+drop policy if exists "ver proprias sinalizacoes" on public.sinalizacoes;
+create policy "ver proprias sinalizacoes" on public.sinalizacoes
+  for select to authenticated using (user_id = auth.uid());

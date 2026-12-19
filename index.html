@@ -1,5 +1,5 @@
 <!doctype html><html lang="pt-BR"><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#7b3f2a"><link rel="apple-touch-icon" href="icons/icon-192.png"><link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="UroQuiz"><meta name="description" content="Banco de questões de Urologia para a prova de título, baseado nas EAU Guidelines 2026."></head><body>
-<title>UroQuiz</title>
+<script src="config.js"></script><script src="vendor/supabase.js"></script><title>UroQuiz</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Literata:opsz,wght@7..72,500;7..72,600;7..72,700&display=swap">
@@ -336,11 +336,48 @@ function cloudStore(db,id){
     async delSession(sid){await col.doc(sid).delete()}
   };
 }
+let SB=null;const SBC=window.UROQUIZ_CFG||{};
+const PROVIDERS=(Array.isArray(SBC.providers)?SBC.providers:['google']).filter(p=>p==='google'||p==='apple');
+function supaStore(sb,uid){
+  const cadW=makeWriter(async x=>{const {error}=await sb.from('cadernos').upsert({user_id:uid,stats:x.c,fav:x.f,cards:x.k,updated_at:new Date().toISOString()});if(error)throw error});
+  const sw={};
+  return {kind:'cloud',
+    async load(){const [c,s]=await Promise.all([sb.from('cadernos').select('stats,fav,cards').eq('user_id',uid).maybeSingle(),sb.from('sessoes').select('sid,data').eq('user_id',uid).order('updated_at',{ascending:false}).limit(80)]);
+      if(c.error)throw c.error;if(s.error)throw s.error;const r=c.data||{};
+      return {cad:r.stats||{},fav:r.fav||{},cards:r.cards||{},sessions:(s.data||[]).map(x=>({...x.data,sid:x.sid}))}},
+    saveCad(c,f,k){cadW(JSON.parse(JSON.stringify({c,f:f||{},k:k||{}})))},
+    saveSession(d){const {sid,...body}=d;(sw[sid]||=makeWriter(async b=>{const {error}=await sb.from('sessoes').upsert({user_id:uid,sid,data:b,updated_at:new Date().toISOString()});if(error)throw error}))(JSON.parse(JSON.stringify(body)))},
+    async delSession(sid){await sb.from('sessoes').delete().eq('user_id',uid).eq('sid',sid)}
+  };
+}
+function mergeLocal(cs,d,L){
+  for(const [k,v] of Object.entries(S.cad)){if(!d.cad[k])d.cad[k]=v}
+  const ids=new Set(d.sessions.map(s=>s.sid));const extra=S.sessions.filter(s=>!ids.has(s.sid));
+  for(const k in S.fav)d.fav[k]=1;for(const k in S.cards)if(!d.cards[k])d.cards[k]=S.cards[k];
+  S.cards=d.cards;store=cs;S.kind='cloud';S.cad=d.cad;S.fav=d.fav;S.sessions=[...d.sessions,...extra].sort((a,b)=>b.updatedAt-a.updatedAt);
+  if(extra.length||Object.keys(L.cad).length||Object.keys(L.fav||{}).length||Object.keys(L.cards||{}).length){extra.forEach(s=>cs.saveSession(s));cs.saveCad(S.cad,S.fav,S.cards);lsWrite({})}
+}
+async function bootSupabase(L){
+  SB=window.supabase.createClient(SBC.supabaseUrl,SBC.supabaseKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,flowType:'pkce'}});
+  S.sbReady=true;const fromRedirect=/[?&#](code|access_token|error)=/.test(location.href);
+  if(fromRedirect){S.kind='none';render()}
+  loadStatic();
+  let sess=null;try{sess=(await SB.auth.getSession()).data.session}catch(e){console.warn('UroQuiz: login indisponível',e)}
+  if(fromRedirect)history.replaceState(null,'',location.pathname);
+  if(!sess){S.kind='local';render();return}
+  const u=sess.user,m=u.user_metadata||{};S.name=m.full_name||m.name||(u.email||'').split('@')[0];S.email=u.email||'';
+  try{const cs=supaStore(SB,u.id);const d=await cs.load();mergeLocal(cs,d,{cad:S.cad,fav:S.fav,cards:S.cards})}
+  catch(e){console.warn('UroQuiz: conta indisponível',e);store=localStore;S.kind='local';S.flash='Não foi possível carregar sua conta agora. O progresso fica salvo neste aparelho até a conexão voltar.';render();return}
+  S.entered=true;pWrite({...pRead(),entered:true});render();
+}
+async function signIn(p){if(!SB)return;S.kind='none';render();
+  const {error}=await SB.auth.signInWithOAuth({provider:p,options:{redirectTo:location.origin+'/'}});
+  if(error){S.kind='local';S.flash='Não foi possível abrir o login agora. Tente de novo.';render()}}
 let failed=false;
 function onWriteFail(e){if(failed)return;failed=true;console.warn('UroQuiz: falha ao salvar na conta',e);
   // passa a salvar neste navegador
   store=localStore;S.kind='local';localStore.saveCad(S.cad,S.fav,S.cards);S.sessions.forEach(s=>localStore.saveSession(s));
-  S.flash='Não foi possível salvar na sua conta Claude. A partir de agora o progresso fica salvo neste navegador.';render()}
+  S.flash='Não foi possível salvar na sua conta. A partir de agora o progresso fica salvo neste navegador.';render()}
 
 /* ---------- mini-aulas de revisão (coleção aulas) ---------- */
 const okAula=x=>x&&typeof x.titulo==='string'&&Array.isArray(x.topicos)&&x.topicos.length>0;
@@ -377,7 +414,10 @@ async function loadRemote(){if(!DB)return;try{
   const [l,c]=await Promise.all([DB.collection('lotes').orderBy('createdAt','desc').limit(300).get(),DB.collection('correcoes').limit(1000).get()]);
   const corr={};c.docs.forEach(d=>corr[d.id]=d.data()||{});applyRemote(l.docs.map(d=>({...d.data(),id:d.id})),corr);S.remoteOk=true;
   if(S.screen!=='game')render()}catch(e){console.warn('UroQuiz: conteúdo remoto indisponível',e)}}
-async function sendFlag(qid,nota){if(!DB){S.flash='O envio de sinalizações ainda não está disponível nesta versão do app.';render();return}
+async function sendFlag(qid,nota){if(SB){if(S.kind!=='cloud'){S.flagFor=null;S.flash='Entre com sua conta para enviar sinalizações.';render();return}
+  try{const {error}=await SB.from('sinalizacoes').insert({qid,nota:String(nota||'').slice(0,1500)});if(error)throw error;S.flagged[qid]=true;S.flagFor=null;render()}
+  catch(e){S.flagFor=null;S.flash='Não foi possível enviar a sinalização agora. Tente de novo em instantes.';render()}return}
+  if(!DB){S.flash='O envio de sinalizações ainda não está disponível nesta versão do app.';render();return}
   try{await DB.collection('sinalizacoes').add({qid,nota:String(nota||'').slice(0,1500),at:Date.now(),resolvida:false});S.flagged[qid]=true;S.flagFor=null;render()}
   catch(e){S.flagFor=null;S.flash='Não foi possível enviar a sinalização agora. Tente de novo em instantes.';render()}}
 function toggleFav(id){if(S.fav[id])delete S.fav[id];else S.fav[id]=1;saveCad();render()}
@@ -484,12 +524,12 @@ const LOGO=`<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAIA
 function auth(){
   const first=(S.name||'').split(' ')[0];
   let body;
-  if(S.kind==='none')body=`<p class="muted" style="margin:22px 0 0">Verificando sua conta Claude…</p>`;
+  if(S.kind==='none')body=`<p class="muted" style="margin:22px 0 0">Verificando sua conta…</p>`;
   else if(S.kind==='cloud')body=`<div class="authbox"><button class="btn primary" style="width:100%" data-act="enter">${first?'Entrar como '+esc(first):'Entrar'} →</button>
-    <p class="muted" style="font-size:13px;margin:12px 0 0">Você está conectado à sua conta Claude${S.name?` como <b>${esc(S.name)}</b>`:''}. Seu histórico, caderno de erros e favoritas ficam salvos nela e aparecem em qualquer aparelho.</p></div>`;
-  else body=`<form id="guest-form" class="authbox" novalidate><label for="guest-name">Como quer ser chamado?</label><input id="guest-name" name="guest" autocomplete="name" maxlength="40" placeholder="Seu nome" value="${esc(S.guest)}">
+    <p class="muted" style="font-size:13px;margin:12px 0 0">Você entrou${S.name?` como <b>${esc(S.name)}</b>`:''}${S.email?` (${esc(S.email)})`:''}. Seu histórico, caderno de erros e favoritas ficam salvos nela e aparecem em qualquer aparelho.</p></div>`;
+  else body=`${S.sbReady?`<div class="authbox">${PROVIDERS.map(p=>`<button class="btn primary" style="width:100%" data-act="signin" data-p="${p}">Entrar com ${p==='apple'?'Apple':'Google'}</button>`).join('')}<p class="muted" style="font-size:13px;margin:4px 0 0">Com a conta, seu histórico, caderno de erros e flashcards ficam salvos e aparecem em qualquer aparelho.</p></div><p class="muted" style="margin:18px 0 6px;font-size:13px">Ou use sem conta:</p>`:''}<form id="guest-form" class="authbox" novalidate><label for="guest-name">Como quer ser chamado?</label><input id="guest-name" name="guest" autocomplete="name" maxlength="40" placeholder="Seu nome" value="${esc(S.guest)}">
     <button class="btn primary" type="submit" style="width:100%">Entrar →</button>
-    <p class="muted" style="font-size:13px;margin:4px 0 0">Seu progresso fica salvo neste aparelho e navegador. A sincronização entre aparelhos chega em uma próxima versão.</p></form>`;
+    <p class="muted" style="font-size:13px;margin:4px 0 0">Sem conta, o progresso fica salvo só neste aparelho e navegador.</p></form>`;
   return `${top()}<section class="fade auth-wrap"><article class="sheet auth-card"><div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap"><div class="eyebrow">Sua área de estudo</div><span class="seal" aria-hidden="true">EAU<br>2026</span></div>
   <h1 style="font-size:clamp(32px,5vw,42px);line-height:1.05;margin-top:6px">Entre para acessar o UroQuiz</h1>
   <p class="lede" style="font-size:15.5px">${QS.length} questões, casos clínicos e simulados no ritmo da prova de título. Acompanhe sua evolução e retome sessões de onde parou.</p>
@@ -504,7 +544,7 @@ function top(){const st=S.kind==='cloud'?'<span class="dot cloud"></span>Salvo n
   ${S.showHelp?`<div class="help sheet"><div class="map-head"><h3>Use o UroQuiz como app no celular</h3><button class="btn ghost small" data-act="help">Fechar</button></div>
   <div class="helpgrid"><div><strong>iPhone (Safari)</strong><p>Abra o link do UroQuiz, toque em Compartilhar e escolha <b>Adicionar à Tela de Início</b>.</p></div>
   <div><strong>Android (Chrome)</strong><p>Abra o link, toque no menu ⋮ e escolha <b>Adicionar à tela inicial</b>.</p></div>
-  <div><strong>Seu progresso</strong><p>${S.kind==='cloud'?'Fica salvo na sua conta Claude e aparece em qualquer aparelho em que você entrar.':'Fica salvo neste navegador. Use sempre o mesmo aparelho e navegador para manter o histórico.'}</p></div></div>
+  <div><strong>Seu progresso</strong><p>${S.kind==='cloud'?'Fica salvo na sua conta e aparece em qualquer aparelho em que você entrar.':'Fica salvo neste navegador. Use sempre o mesmo aparelho e navegador para manter o histórico.'}</p></div></div>
   <p class="muted" style="font-size:12.5px;margin:10px 0 0">O app precisa de internet para abrir.</p></div>`:''}
   ${S.flash?`<div class="flash">${esc(S.flash)}</div>`:''}`}
 
@@ -670,7 +710,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(
     case 'rate':doRate(Number(b.dataset.g));break;
     case 'help':S.showHelp=!S.showHelp;render();break;
     case 'enter':S.entered=true;pWrite({...pRead(),entered:true});S.screen='home';render();window.scrollTo(0,0);break;
-    case 'logout':{if(S.screen==='game'&&S.run&&S.run.status!=='done'){stopClock();S.run.status='stopped';persist();S.run=null}
+    case 'signin':signIn(b.dataset.p);break;
+    case 'logout':{if(SB&&S.kind==='cloud'){pWrite({...pRead(),entered:false});SB.auth.signOut().finally(()=>location.reload());break}if(S.screen==='game'&&S.run&&S.run.status!=='done'){stopClock();S.run.status='stopped';persist();S.run=null}
       S.entered=false;S.showHelp=false;pWrite({...pRead(),entered:false});S.screen='home';S.flash='';render();break}
     case 'fav':S.openRev=b.dataset.id;toggleFav(b.dataset.id);break;
     case 'flag':S.openRev=b.dataset.id;S.flagFor=b.dataset.id;render();document.getElementById('flag-note')?.focus();break;
@@ -694,6 +735,7 @@ window.addEventListener('pagehide',()=>{if(S.run&&S.screen==='game')persist()});
 async function boot(){
   const P=pRead();S.entered=!!P.entered;S.guest=P.guest||'';
   store=localStore;const L=await localStore.load();S.cad=L.cad;S.fav=L.fav||{};S.cards=L.cards||{};S.sessions=L.sessions.sort((a,b)=>b.updatedAt-a.updatedAt);render();
+  if(SBC.supabaseUrl&&SBC.supabaseKey&&window.supabase){await bootSupabase(L);return}
   const C=window.claude;
   if(!C||typeof C.use!=='function'){store=localStore;S.kind='local';render();loadStatic();return}
   try{
