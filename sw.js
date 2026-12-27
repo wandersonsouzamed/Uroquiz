@@ -1,5 +1,5 @@
 // UroQuiz: funciona offline. Página e conteúdo: rede primeiro (pega atualizações), cache se offline.
-const CACHE = 'uroquiz-v7';
+const CACHE = 'uroquiz-v8';
 const CORE = ['/', '/index.html', '/conteudo.json', '/manifest.webmanifest', '/config.js', '/vendor/supabase.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

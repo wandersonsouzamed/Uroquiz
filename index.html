@@ -382,7 +382,7 @@ function mergeLocal(cs,d,L){
 async function afterLogin(sess){
   const u=sess.user,m=u.user_metadata||{};S.name=m.full_name||m.name||(u.email||'').split('@')[0];S.email=u.email||'';
   try{const cs=supaStore(SB,u.id);const d=await cs.load();mergeLocal(cs,d,{cad:S.cad,fav:S.fav,cards:S.cards})}
-  catch(e){console.warn('UroQuiz: conta indisponível',e);store=localStore;S.kind='local';S.flash='Não foi possível carregar sua conta agora. O progresso fica salvo neste aparelho até a conexão voltar.';render();return false}
+  catch(e){console.warn('UroQuiz: conta indisponível',e);store=localStore;S.kind='local';S.flash='Você entrou, mas não foi possível carregar seu progresso da conta'+(e&&e.message?' (detalhe: '+String(e.message).slice(0,140)+')':'')+'. Por enquanto ele fica salvo neste aparelho.';render();return false}
   if(S.authTab==='newpass')return true;
   S.entered=true;S.screen='home';S.authMsg='';pWrite({...pRead(),entered:true});render();return true;
 }
@@ -398,7 +398,7 @@ async function bootSupabase(L){
   await afterLogin(sess);
 }
 const AUTH_ERR=[[/invalid login credentials/i,'E-mail ou senha incorretos.'],[/email not confirmed/i,'Confirme seu e-mail pelo link que enviamos antes de entrar.'],[/already registered|already been registered|user already exists/i,'Já existe uma conta com este e-mail. Entre ou recupere a senha.'],[/password should be at least|weak password/i,'Senha fraca: use pelo menos 8 caracteres, com letras e números.'],[/rate limit|too many/i,'Muitas tentativas. Espere alguns minutos e tente de novo.'],[/invalid email|unable to validate email/i,'E-mail inválido.'],[/same password|different from the old/i,'A nova senha precisa ser diferente da anterior.'],[/failed to fetch|network/i,'Sem conexão. Verifique a internet e tente de novo.']];
-function authErr(e){const m=String(e&&e.message||e||'');for(const [r,t] of AUTH_ERR)if(r.test(m))return t;return 'Não foi possível concluir agora. Tente de novo.'}
+function authErr(e){const m=String(e&&e.message||e||'');console.warn('UroQuiz auth:',e);for(const [r,t] of AUTH_ERR)if(r.test(m))return t;return 'Não foi possível concluir agora. Tente de novo.'+(m?' (detalhe: '+m.slice(0,140)+')':'')}
 const AUTHF='#login-form,#signup-form,#reset-form,#newpass-form';
 function setBusy(){S.authBusy=true;const f=document.querySelector(AUTHF);const sb=f&&f.querySelector('button[type=submit]');if(sb){sb.disabled=true;sb.textContent=sb.dataset.busy||'Aguarde…'}}
 function setAuth(msg,ok){S.authMsg=msg;S.authOk=!!ok;S.authBusy=false;const f=document.querySelector(AUTHF);
