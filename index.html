@@ -382,7 +382,7 @@ function mergeLocal(cs,d,L){
 async function afterLogin(sess){
   const u=sess.user,m=u.user_metadata||{};S.name=m.full_name||m.name||(u.email||'').split('@')[0];S.email=u.email||'';
   try{const cs=supaStore(SB,u.id);const d=await cs.load();mergeLocal(cs,d,{cad:S.cad,fav:S.fav,cards:S.cards})}
-  catch(e){console.warn('UroQuiz: conta indisponível',e);store=localStore;S.kind='local';S.flash='Você entrou, mas não foi possível carregar seu progresso da conta'+(e&&e.message?' (detalhe: '+String(e.message).slice(0,140)+')':'')+'. Por enquanto ele fica salvo neste aparelho.';render();return false}
+  catch(e){console.warn('UroQuiz: conta indisponível',e);store=localStore;S.kind='local';S.flash='Você entrou, mas não foi possível carregar seu progresso da conta'+(e&&e.message?' (detalhe: '+String(e.message).slice(0,140)+')':'')+'. Por enquanto ele fica salvo neste aparelho.';S.entered=true;S.screen='home';S.authBusy=false;render();return false}
   if(S.authTab==='newpass')return true;
   S.entered=true;S.screen='home';S.authMsg='';pWrite({...pRead(),entered:true});render();return true;
 }
@@ -394,7 +394,7 @@ async function bootSupabase(L){
   loadStatic();
   let sess=null;try{sess=(await SB.auth.getSession()).data.session}catch(e){console.warn('UroQuiz: login indisponível',e)}
   if(fromRedirect){if(/error_description=/.test(location.href))S.authMsg='O link expirou ou já foi usado. Peça um novo.';history.replaceState(null,'',location.pathname)}
-  if(!sess){S.kind='local';render();return}
+  if(!sess){if(fromRedirect&&!S.authMsg){S.authTab='login';S.authMsg='E-mail confirmado. Agora entre com seu e-mail e senha.';S.authOk=true}S.kind='local';render();return}
   await afterLogin(sess);
 }
 const AUTH_ERR=[[/invalid login credentials/i,'E-mail ou senha incorretos.'],[/email not confirmed/i,'Confirme seu e-mail pelo link que enviamos antes de entrar.'],[/already registered|already been registered|user already exists/i,'Já existe uma conta com este e-mail. Entre ou recupere a senha.'],[/password should be at least|weak password/i,'Senha fraca: use pelo menos 8 caracteres, com letras e números.'],[/rate limit|too many/i,'Muitas tentativas. Espere alguns minutos e tente de novo.'],[/invalid email|unable to validate email/i,'E-mail inválido.'],[/same password|different from the old/i,'A nova senha precisa ser diferente da anterior.'],[/failed to fetch|network/i,'Sem conexão. Verifique a internet e tente de novo.']];

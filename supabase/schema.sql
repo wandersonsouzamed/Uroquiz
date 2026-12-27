@@ -80,3 +80,9 @@ end $$;
 drop trigger if exists ao_criar_usuario on auth.users;
 create trigger ao_criar_usuario after insert on auth.users
   for each row execute function public.criar_perfil();
+
+-- Permissões de acesso pela API (necessárias em projetos novos do Supabase).
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.cadernos, public.sessoes to authenticated;
+grant select, insert on public.sinalizacoes to authenticated;
+grant select on public.perfis to authenticated;
