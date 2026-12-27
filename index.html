@@ -283,6 +283,17 @@ textarea:focus{border-color:var(--terra);outline:2px solid var(--terra-a20)}
 .authbox label{font-size:12px;font-weight:700;letter-spacing:.05em;color:var(--terra)}
 .authbox input{width:100%;padding:13px 12px;border:1px solid var(--line);border-radius:3px;background:var(--cell2);color:var(--ink);font:inherit}
 .authbox input:focus{outline:2px solid var(--terra-a20);border-color:var(--terra)}
+.auth-tabs{display:grid;grid-template-columns:1fr 1fr;margin-top:22px;border:1px solid var(--line);border-radius:3px;overflow:hidden}
+.auth-tabs button{background:none;border:0;padding:11px;font-weight:700;color:var(--muted);min-height:44px}
+.auth-tabs button.on{background:var(--terra);color:var(--on)}
+.pw{position:relative}.pw input{padding-right:84px}
+.pw-eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--terra);font-size:13px;font-weight:700;padding:8px;min-height:40px}
+.authbox input[type=date]{min-height:48px;color-scheme:inherit}
+.auth-msg{margin:2px 0;padding:10px 12px;border-radius:3px;font-size:13.5px}
+.auth-msg.ok{background:var(--ok-soft);border:1px solid var(--ok-line);color:var(--ok-ink)}
+.auth-msg.bad{background:var(--bad-soft);border:1px solid var(--bad-line);color:var(--bad)}
+.linkish{background:none;border:0;color:var(--terra);font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:3px;padding:8px 0;min-height:40px}
+.btn[disabled]{opacity:.6;cursor:progress}
 .helpgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:6px}
 .helpgrid strong{color:var(--terra)}
 .helpgrid p{margin:4px 0 0;font-size:14px;color:var(--body)}
@@ -368,19 +379,47 @@ function mergeLocal(cs,d,L){
   S.cards=d.cards;store=cs;S.kind='cloud';S.cad=d.cad;S.fav=d.fav;S.sessions=[...d.sessions,...extra].sort((a,b)=>b.updatedAt-a.updatedAt);
   if(extra.length||Object.keys(L.cad).length||Object.keys(L.fav||{}).length||Object.keys(L.cards||{}).length){extra.forEach(s=>cs.saveSession(s));cs.saveCad(S.cad,S.fav,S.cards);lsWrite({})}
 }
+async function afterLogin(sess){
+  const u=sess.user,m=u.user_metadata||{};S.name=m.full_name||m.name||(u.email||'').split('@')[0];S.email=u.email||'';
+  try{const cs=supaStore(SB,u.id);const d=await cs.load();mergeLocal(cs,d,{cad:S.cad,fav:S.fav,cards:S.cards})}
+  catch(e){console.warn('UroQuiz: conta indisponível',e);store=localStore;S.kind='local';S.flash='Não foi possível carregar sua conta agora. O progresso fica salvo neste aparelho até a conexão voltar.';render();return false}
+  if(S.authTab==='newpass')return true;
+  S.entered=true;S.screen='home';S.authMsg='';pWrite({...pRead(),entered:true});render();return true;
+}
 async function bootSupabase(L){
   SB=window.supabase.createClient(SBC.supabaseUrl,SBC.supabaseKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,flowType:'pkce'}});
-  S.sbReady=true;const fromRedirect=/[?&#](code|access_token|error)=/.test(location.href);
+  S.sbReady=true;S.authTab=S.authTab||'login';const fromRedirect=/[?&#](code|access_token|error|type)=/.test(location.href);
+  SB.auth.onAuthStateChange(ev=>{if(ev==='PASSWORD_RECOVERY'){S.authTab='newpass';S.entered=false;S.authMsg='';render()}});
   if(fromRedirect){S.kind='none';render()}
   loadStatic();
   let sess=null;try{sess=(await SB.auth.getSession()).data.session}catch(e){console.warn('UroQuiz: login indisponível',e)}
-  if(fromRedirect)history.replaceState(null,'',location.pathname);
+  if(fromRedirect){if(/error_description=/.test(location.href))S.authMsg='O link expirou ou já foi usado. Peça um novo.';history.replaceState(null,'',location.pathname)}
   if(!sess){S.kind='local';render();return}
-  const u=sess.user,m=u.user_metadata||{};S.name=m.full_name||m.name||(u.email||'').split('@')[0];S.email=u.email||'';
-  try{const cs=supaStore(SB,u.id);const d=await cs.load();mergeLocal(cs,d,{cad:S.cad,fav:S.fav,cards:S.cards})}
-  catch(e){console.warn('UroQuiz: conta indisponível',e);store=localStore;S.kind='local';S.flash='Não foi possível carregar sua conta agora. O progresso fica salvo neste aparelho até a conexão voltar.';render();return}
-  S.entered=true;pWrite({...pRead(),entered:true});render();
+  await afterLogin(sess);
 }
+const AUTH_ERR=[[/invalid login credentials/i,'E-mail ou senha incorretos.'],[/email not confirmed/i,'Confirme seu e-mail pelo link que enviamos antes de entrar.'],[/already registered|already been registered|user already exists/i,'Já existe uma conta com este e-mail. Entre ou recupere a senha.'],[/password should be at least|weak password/i,'Senha fraca: use pelo menos 8 caracteres, com letras e números.'],[/rate limit|too many/i,'Muitas tentativas. Espere alguns minutos e tente de novo.'],[/invalid email|unable to validate email/i,'E-mail inválido.'],[/same password|different from the old/i,'A nova senha precisa ser diferente da anterior.'],[/failed to fetch|network/i,'Sem conexão. Verifique a internet e tente de novo.']];
+function authErr(e){const m=String(e&&e.message||e||'');for(const [r,t] of AUTH_ERR)if(r.test(m))return t;return 'Não foi possível concluir agora. Tente de novo.'}
+const AUTHF='#login-form,#signup-form,#reset-form,#newpass-form';
+function setBusy(){S.authBusy=true;const f=document.querySelector(AUTHF);const sb=f&&f.querySelector('button[type=submit]');if(sb){sb.disabled=true;sb.textContent=sb.dataset.busy||'Aguarde…'}}
+function setAuth(msg,ok){S.authMsg=msg;S.authOk=!!ok;S.authBusy=false;const f=document.querySelector(AUTHF);
+  if(f&&!ok){const sb=f.querySelector('button[type=submit]');let m=f.querySelector('.auth-msg');if(!m){m=document.createElement('p');sb.before(m)}
+    m.className='auth-msg bad';m.setAttribute('role','alert');m.textContent=msg;sb.disabled=false;sb.textContent=sb.dataset.label;
+    const bad=[...f.querySelectorAll('input')].find(i=>!i.value);(bad||sb).focus();return}
+  render()}
+async function doLogin(email,pass){setBusy();
+  try{const {data,error}=await SB.auth.signInWithPassword({email,password:pass});if(error)throw error;S.authBusy=false;await afterLogin(data.session)}catch(e){setAuth(authErr(e))}}
+async function doSignup(f){setBusy();
+  try{const {data,error}=await SB.auth.signUp({email:f.email,password:f.pass,options:{data:{full_name:f.name,birth_date:f.birth},emailRedirectTo:location.origin+'/'}});if(error)throw error;
+    if(data.user&&Array.isArray(data.user.identities)&&!data.user.identities.length)return setAuth('Já existe uma conta com este e-mail. Entre ou recupere a senha.');
+    if(data.session){S.authBusy=false;await afterLogin(data.session);return}
+    S.authTab='login';setAuth(`Conta criada. Enviamos um link de confirmação para ${f.email}. Abra o e-mail, confirme e depois entre aqui.`,true)}catch(e){setAuth(authErr(e))}}
+async function doReset(email){setBusy();
+  try{const {error}=await SB.auth.resetPasswordForEmail(email,{redirectTo:location.origin+'/'});if(error)throw error;
+    S.authTab='login';setAuth(`Se houver uma conta com ${email}, você vai receber um link para criar uma nova senha.`,true)}catch(e){setAuth(authErr(e))}}
+async function doNewPass(pass){setBusy();
+  try{const {data,error}=await SB.auth.updateUser({password:pass});if(error)throw error;S.authTab='login';S.authMsg='';S.authBusy=false;
+    const sess=(await SB.auth.getSession()).data.session;if(sess)await afterLogin(sess);else setAuth('Senha alterada. Entre com a nova senha.',true)}catch(e){setAuth(authErr(e))}}
+function ageFrom(d){const b=new Date(d+'T12:00:00');if(isNaN(b))return -1;const n=new Date();let a=n.getFullYear()-b.getFullYear();if(n.getMonth()<b.getMonth()||(n.getMonth()===b.getMonth()&&n.getDate()<b.getDate()))a--;return a}
 async function signIn(p){if(!SB)return;S.kind='none';render();
   const {error}=await SB.auth.signInWithOAuth({provider:p,options:{redirectTo:location.origin+'/'}});
   if(error){S.kind='local';S.flash='Não foi possível abrir o login agora. Tente de novo.';render()}}
@@ -538,15 +577,44 @@ function auth(){
   if(S.kind==='none')body=`<p class="muted" style="margin:22px 0 0">Verificando sua conta…</p>`;
   else if(S.kind==='cloud')body=`<div class="authbox"><button class="btn primary" style="width:100%" data-act="enter">${first?'Entrar como '+esc(first):'Entrar'} →</button>
     <p class="muted" style="font-size:13px;margin:12px 0 0">Você entrou${S.name?` como <b>${esc(S.name)}</b>`:''}${S.email?` (${esc(S.email)})`:''}. Seu histórico, caderno de erros e favoritas ficam salvos nela e aparecem em qualquer aparelho.</p></div>`;
-  else body=`${S.sbReady?`<div class="authbox">${PROVIDERS.map(p=>`<button class="btn primary" style="width:100%" data-act="signin" data-p="${p}">Entrar com ${p==='apple'?'Apple':'Google'}</button>`).join('')}<p class="muted" style="font-size:13px;margin:4px 0 0">Com a conta, seu histórico, caderno de erros e flashcards ficam salvos e aparecem em qualquer aparelho.</p></div><p class="muted" style="margin:18px 0 6px;font-size:13px">Ou use sem conta:</p>`:''}<form id="guest-form" class="authbox" novalidate><label for="guest-name">Como quer ser chamado?</label><input id="guest-name" name="guest" autocomplete="name" maxlength="40" placeholder="Seu nome" value="${esc(S.guest)}">
-    <button class="btn primary" type="submit" style="width:100%">Entrar →</button>
-    <p class="muted" style="font-size:13px;margin:4px 0 0">Sem conta, o progresso fica salvo só neste aparelho e navegador.</p></form>`;
+  else if(S.sbReady)body=authForms();
+  else body=guestForm();
+  if(S.sbReady&&S.authTab==='newpass')body=authForms();
   return `${top()}<section class="fade auth-wrap"><article class="sheet auth-card"><div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap"><div class="eyebrow">Sua área de estudo</div><span class="seal" aria-hidden="true">EAU<br>2026</span></div>
   <h1 style="font-size:clamp(32px,5vw,42px);line-height:1.05;margin-top:6px">Entre para acessar o UroQuiz</h1>
   <p class="lede" style="font-size:15.5px">${QS.length} questões, casos clínicos e simulados no ritmo da prova de título. Acompanhe sua evolução e retome sessões de onde parou.</p>
   ${body}
   <p class="note">Material educacional independente, sem vínculo oficial com sociedades médicas.</p></article></section>`}
 
+function guestForm(){return `<form id="guest-form" class="authbox" novalidate><label for="guest-name">Como quer ser chamado?</label><input id="guest-name" name="guest" autocomplete="name" maxlength="40" placeholder="Seu nome" value="${esc(S.guest)}">
+    <button class="btn primary" type="submit" style="width:100%">Entrar →</button>
+    <p class="muted" style="font-size:13px;margin:4px 0 0">Sem conta, o progresso fica salvo só neste aparelho e navegador.</p></form>`}
+function pwField(id,label,ac){return `<label for="${id}">${label}</label><div class="pw"><input id="${id}" type="password" autocomplete="${ac}" minlength="8" maxlength="72" required><button type="button" class="pw-eye" data-act="pw-eye" data-for="${id}" aria-label="Mostrar senha">Mostrar</button></div>`}
+function authForms(){const t=S.authTab||'login';
+  const msg=S.authMsg?`<p class="auth-msg ${S.authOk?'ok':'bad'}" role="${S.authOk?'status':'alert'}">${esc(S.authMsg)}</p>`:'';
+  const tabs=t==='login'||t==='signup'?`<div class="auth-tabs" role="tablist"><button role="tab" aria-selected="${t==='login'}" class="${t==='login'?'on':''}" data-act="auth-tab" data-t="login">Entrar</button><button role="tab" aria-selected="${t==='signup'}" class="${t==='signup'?'on':''}" data-act="auth-tab" data-t="signup">Criar conta</button></div>`:'';
+  let f;
+  if(t==='signup')f=`<form id="signup-form" class="authbox" novalidate>
+    <label for="su-name">Nome completo</label><input id="su-name" autocomplete="name" maxlength="80" required>
+    <label for="su-birth">Data de nascimento</label><input id="su-birth" type="date" autocomplete="bday" min="1930-01-01" max="${new Date().toISOString().slice(0,10)}" required>
+    <label for="su-email">E-mail</label><input id="su-email" type="email" autocomplete="email" inputmode="email" maxlength="120" required>
+    ${pwField('su-pass','Senha (mínimo 8 caracteres)','new-password')}
+    ${msg}<button class="btn primary" type="submit" style="width:100%" data-label="Criar conta →" data-busy="Criando…">Criar conta →</button></form>`;
+  else if(t==='reset')f=`<form id="reset-form" class="authbox" novalidate><p class="muted" style="margin:0;font-size:14px">Digite o e-mail da sua conta. Vamos mandar um link para você criar uma nova senha.</p>
+    <label for="rs-email">E-mail</label><input id="rs-email" type="email" autocomplete="email" inputmode="email" required>
+    ${msg}<button class="btn primary" type="submit" style="width:100%" data-label="Enviar link" data-busy="Enviando…">Enviar link</button>
+    <button type="button" class="linkish" data-act="auth-tab" data-t="login">← Voltar para entrar</button></form>`;
+  else if(t==='newpass')f=`<form id="newpass-form" class="authbox" novalidate><p class="muted" style="margin:0;font-size:14px">Crie uma nova senha para a sua conta.</p>
+    ${pwField('np-pass','Nova senha (mínimo 8 caracteres)','new-password')}
+    ${msg}<button class="btn primary" type="submit" style="width:100%" data-label="Salvar nova senha" data-busy="Salvando…">Salvar nova senha</button></form>`;
+  else f=`<form id="login-form" class="authbox" novalidate>
+    <label for="li-email">E-mail</label><input id="li-email" type="email" autocomplete="email" inputmode="email" required>
+    ${pwField('li-pass','Senha','current-password')}
+    ${msg}<button class="btn primary" type="submit" style="width:100%" data-label="Entrar →" data-busy="Entrando…">Entrar →</button>
+    <button type="button" class="linkish" data-act="auth-tab" data-t="reset">Esqueci minha senha</button></form>`;
+  const prov=PROVIDERS.length&&(t==='login'||t==='signup')?`<div class="authbox" style="margin-top:14px">${PROVIDERS.map(p=>`<button class="btn ghost" style="width:100%" data-act="signin" data-p="${p}">Entrar com ${p==='apple'?'Apple':'Google'}</button>`).join('')}</div>`:'';
+  const guest=t==='login'||t==='signup'?(S.showGuest?`<div style="margin-top:22px">${guestForm()}</div>`:`<p style="margin:20px 0 0;text-align:center"><button type="button" class="linkish" data-act="show-guest">Usar sem conta, só neste aparelho</button></p>`):'';
+  return tabs+f+prov+guest}
 function top(){const st=S.kind==='cloud'?'<span class="dot cloud"></span>Salvo na sua conta':S.kind==='local'?'<span class="dot local"></span>Salvo neste navegador':'<span class="dot"></span>Conectando…';
   const who=S.kind==='cloud'?S.name:S.guest;const nm=who?esc(who.split(' ')[0])+' · ':'';
   if(!S.entered)return `<header class="top"><span class="brand">${LOGO}</span></header>`;
@@ -722,6 +790,9 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(
     case 'help':S.showHelp=!S.showHelp;render();break;
     case 'enter':S.entered=true;pWrite({...pRead(),entered:true});S.screen='home';render();window.scrollTo(0,0);break;
     case 'theme':{const t=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=t;try{localStorage.setItem('uroquiz.tema',t)}catch{}const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=t==='dark'?'#13100e':'#7b3f2a';render();break}
+    case 'auth-tab':S.authTab=b.dataset.t;S.authMsg='';render();document.querySelector('.authbox input')?.focus();break;
+    case 'show-guest':S.showGuest=true;render();document.getElementById('guest-name')?.focus();break;
+    case 'pw-eye':{const i=document.getElementById(b.dataset.for);if(i){const sh=i.type==='password';i.type=sh?'text':'password';b.textContent=sh?'Ocultar':'Mostrar';b.setAttribute('aria-label',sh?'Ocultar senha':'Mostrar senha')}break}
     case 'signin':signIn(b.dataset.p);break;
     case 'logout':{if(SB&&S.kind==='cloud'){pWrite({...pRead(),entered:false});SB.auth.signOut().finally(()=>location.reload());break}if(S.screen==='game'&&S.run&&S.run.status!=='done'){stopClock();S.run.status='stopped';persist();S.run=null}
       S.entered=false;S.showHelp=false;pWrite({...pRead(),entered:false});S.screen='home';S.flash='';render();break}
@@ -731,7 +802,19 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(
     case 'flag-send':sendFlag(b.dataset.id,document.getElementById('flag-note')?.value);break;
     case 'start-lote':{const l=S.lotes.find(x=>x.id===b.dataset.id);if(!l)break;const ids=l.ids.filter(i=>BYID.has(i));S.run=newRun(shuffle(ids),{mode:'train',timer:'none',theme:'',bank:'agent'},l.titulo);S.screen='game';S.confirm=null;S.flash='';persist();render();startClock();window.scrollTo(0,0);break}
   }});
-document.addEventListener('submit',e=>{if(e.target.id!=='guest-form')return;e.preventDefault();const v=(document.getElementById('guest-name').value||'').trim().slice(0,40);
+const vEmail=v=>/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
+document.addEventListener('submit',e=>{const id=e.target.id;const g=x=>(document.getElementById(x)?.value||'').trim();
+  if(['login-form','signup-form','reset-form','newpass-form'].includes(id)){e.preventDefault();if(S.authBusy||!SB)return;
+    if(id==='login-form'){const em=g('li-email').toLowerCase(),pw=document.getElementById('li-pass').value;if(!vEmail(em))return setAuth('Digite um e-mail válido.');if(!pw)return setAuth('Digite sua senha.');doLogin(em,pw)}
+    if(id==='signup-form'){const f={name:g('su-name').replace(/\s+/g,' '),birth:g('su-birth'),email:g('su-email').toLowerCase(),pass:document.getElementById('su-pass').value};
+      if(f.name.length<3||!f.name.includes(' '))return setAuth('Digite seu nome completo.');const ag=ageFrom(f.birth);
+      if(!f.birth||ag<0)return setAuth('Informe sua data de nascimento.');if(ag<16||ag>100)return setAuth('Confira a data de nascimento.');
+      if(!vEmail(f.email))return setAuth('Digite um e-mail válido.');if(f.pass.length<8||!/[a-zA-Z]/.test(f.pass)||!/\d/.test(f.pass))return setAuth('A senha precisa ter pelo menos 8 caracteres, com letras e números.');
+      doSignup(f)}
+    if(id==='reset-form'){const em=g('rs-email').toLowerCase();if(!vEmail(em))return setAuth('Digite um e-mail válido.');doReset(em)}
+    if(id==='newpass-form'){const pw=document.getElementById('np-pass').value;if(pw.length<8||!/[a-zA-Z]/.test(pw)||!/\d/.test(pw))return setAuth('A senha precisa ter pelo menos 8 caracteres, com letras e números.');doNewPass(pw)}
+    return}
+  if(id!=='guest-form')return;e.preventDefault();const v=(document.getElementById('guest-name').value||'').trim().slice(0,40);
   if(!v){document.getElementById('guest-name').focus();return}S.guest=v;S.entered=true;pWrite({...pRead(),entered:true,guest:v});S.screen='home';render();window.scrollTo(0,0)});
 document.addEventListener('change',e=>{const k=e.target.dataset?.k;if(!k)return;let v=e.target.value;if(k==='count')v=v==='all'?'all':Number(v);S.cfg[k]=v;render();const el=document.getElementById(e.target.id);el&&el.focus()});
 document.addEventListener('keydown',e=>{if(S.screen==='flash'&&S.fl&&!e.target.closest('input,textarea,select')){if(e.key===' '||e.key==='Enter'){e.preventDefault();S.fl.flip=!S.fl.flip;render()}else if(S.fl.flip&&'123'.includes(e.key)&&e.key.length===1){e.preventDefault();doRate(Number(e.key)-1)}return}

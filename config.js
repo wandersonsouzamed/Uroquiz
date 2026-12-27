@@ -3,5 +3,5 @@
 window.UROQUIZ_CFG = {
   supabaseUrl: '',
   supabaseKey: '',
-  providers: ['google']   // acrescente 'apple' quando o login Apple estiver configurado
+  providers: []   // login extra opcional: 'google' e/ou 'apple', depois de configurados no Supabase
 };

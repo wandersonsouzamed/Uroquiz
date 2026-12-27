@@ -27,11 +27,10 @@ Novas questões, correções e mini-aulas entram em `conteudo.json`. O app aplic
 
 ## Login (Supabase)
 
-Login com Google (e Apple, opcional) pelo Supabase. Com a conta, histórico, caderno de erros e flashcards sincronizam entre aparelhos, e as sinalizações de questões vão para a tabela `sinalizacoes`. Sem conta, o app funciona no modo local.
+Cadastro com nome, data de nascimento, e-mail e senha, com recuperação de senha por e-mail. Com a conta, histórico, caderno de erros e flashcards sincronizam entre aparelhos, e as sinalizações de questões vão para a tabela `sinalizacoes`. Nome e nascimento ficam na tabela `perfis`. Login com Google ou Apple é opcional (`providers` em `config.js`).
 
 1. Crie um projeto em supabase.com e rode `supabase/schema.sql` no SQL Editor.
-2. Em Authentication → Providers, ative Google (e Apple, se quiser).
-3. Em Authentication → URL Configuration, use `https://uroquiz.netlify.app` como Site URL e Redirect URL.
-4. Preencha `config.js` com a Project URL e a chave anon/publishable.
+2. Em Authentication → URL Configuration, use `https://uroquiz.netlify.app` como Site URL e Redirect URL.
+3. Preencha `config.js` com a Project URL e a chave anon/publishable.
 
 Com `config.js` vazio, o app roda só no modo local.

@@ -48,3 +48,35 @@ create policy "enviar sinalizacao" on public.sinalizacoes
 drop policy if exists "ver proprias sinalizacoes" on public.sinalizacoes;
 create policy "ver proprias sinalizacoes" on public.sinalizacoes
   for select to authenticated using (user_id = auth.uid());
+
+-- Perfil de cada pessoa (nome e data de nascimento do cadastro), criado sozinho no cadastro.
+create table if not exists public.perfis (
+  user_id     uuid primary key references auth.users(id) on delete cascade,
+  nome        text,
+  nascimento  date,
+  email       text,
+  criado_em   timestamptz not null default now()
+);
+alter table public.perfis enable row level security;
+
+drop policy if exists "perfil do dono" on public.perfis;
+create policy "perfil do dono" on public.perfis
+  for select to authenticated using (user_id = auth.uid());
+
+create or replace function public.criar_perfil()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.perfis (user_id, nome, nascimento, email)
+  values (
+    new.id,
+    coalesce(new.raw_user_meta_data->>'full_name', new.raw_user_meta_data->>'name'),
+    nullif(new.raw_user_meta_data->>'birth_date', '')::date,
+    new.email
+  )
+  on conflict (user_id) do nothing;
+  return new;
+end $$;
+
+drop trigger if exists ao_criar_usuario on auth.users;
+create trigger ao_criar_usuario after insert on auth.users
+  for each row execute function public.criar_perfil();
